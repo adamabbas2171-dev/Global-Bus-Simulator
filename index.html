@@ -1,0 +1,373 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Global Bus Simulator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101820;color:white;font-family:Arial;overflow:hidden}
+button,select{background:#203244;color:white;border:1px solid #647789;border-radius:9px;padding:11px;cursor:pointer}
+button:active{transform:scale(.96)}
+#world{position:fixed;inset:0}
+#hud{position:fixed;inset:0;pointer-events:none}
+.panel{background:#101a25ed;border:1px solid #657589;border-radius:12px;padding:12px;pointer-events:auto}
+#top{position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;gap:8px}
+#stats{font-size:12px;line-height:1.8}
+#buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:60%}
+#buttons button{font-size:17px;padding:8px}
+#bottom{position:absolute;bottom:12px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:end}
+.drive{width:65px;height:65px;border-radius:50%;font-size:23px}
+#gas{background:#126c43}
+#stop{background:#a52e2e}
+#message{position:absolute;bottom:90px;left:50%;transform:translateX(-50%);width:90%;max-width:440px;text-align:center;font-size:13px}
+#menu{position:fixed;inset:0;background:#07111beF;display:flex;align-items:center;justify-content:center;padding:15px;z-index:5}
+#menuBox{width:min(520px,100%);max-height:90vh;overflow:auto;text-align:center}
+h1{font-size:clamp(27px,7vw,44px);color:#e6bd69;letter-spacing:2px}
+h2{color:#e6bd69}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid button{padding:16px}
+#dialog{display:none;position:fixed;inset:0;background:#000a;z-index:8;align-items:center;justify-content:center;padding:12px}
+#box{width:min(480px,100%);max-height:85vh;overflow:auto}
+#box button{margin:4px}
+#toast{position:fixed;top:25%;left:50%;transform:translateX(-50%);background:#152b3c;padding:12px;border-radius:10px;display:none;z-index:10}
+.gold{color:#e6bd69}
+</style>
+</head>
+<body>
+<div id="world"></div>
+<div id="hud">
+ <div id="top">
+  <div class="panel" id="stats">
+   <b>GLOBAL BUS SIMULATOR</b><br>
+   <span id="from">Milesburg</span> → <span id="to">New York</span><br>
+   <b><span id="speed">0</span> km/h</b> · Gear <span id="gear">D</span><br>
+   Cash: $<span id="cash">5000</span><br>
+   Gold: <span id="gold">100</span> · Fuel: <span id="fuel">100</span>%
+  </div>
+  <div id="buttons">
+   <button onclick="cabin('Interior lights')">💡</button>
+   <button onclick="cabin('Wi-Fi')">📶</button>
+   <button onclick="cabin('Entertainment')">📺</button>
+   <button onclick="cabin('Air conditioning')">❄️</button>
+   <button onclick="cabin('Maintenance')">🔧</button>
+   <button onclick="cabin('Seats')">💺</button>
+   <button onclick="cabin('Navigation')">🗺️</button>
+   <button onclick="cabin('Phone')">📱</button>
+   <button onclick="cabin('Restroom')">🚻</button>
+   <button onclick="cabin('Radio')">📻</button>
+   <button onclick="settings()">⚙️</button>
+   <button onclick="admin()">👑</button>
+  </div>
+ </div>
+ <div id="message" class="panel">Welcome aboard! Start your journey.</div>
+ <div id="bottom">
+  <div>
+   <button class="drive" onclick="steer(-1)">⬅</button>
+   <button class="drive" onclick="steer(1)">➡</button>
+   <button class="drive" onclick="cameraChange()">📷</button>
+  </div>
+  <div>
+   <button class="drive" id="stop">🛑</button>
+   <button class="drive" id="gas">▲</button>
+  </div>
+ </div>
+</div>
+
+<div id="menu">
+ <div id="menuBox" class="panel">
+  <div style="font-size:55px">🚌</div>
+  <h1>GLOBAL BUS SIMULATOR</h1>
+  <p>Drive the world. Build your company.</p>
+  <div class="grid">
+   <button onclick="start()">▶ PLAY NOW</button>
+   <button onclick="page('Routes')">🌍 ROUTES</button>
+   <button onclick="page('Garage')">🚌 GARAGE</button>
+   <button onclick="page('Company')">🏢 COMPANY</button>
+   <button onclick="page('Drivers')">👨‍✈️ DRIVERS</button>
+   <button onclick="page('Rewards')">🎁 REWARDS</button>
+   <button onclick="page('Profile')">👤 PROFILE</button>
+   <button onclick="settings()">⚙️ SETTINGS</button>
+  </div>
+  <p class="gold">Single player · Local progress</p>
+ </div>
+</div>
+
+<div id="dialog"><div id="box" class="panel"></div></div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const saved=JSON.parse(localStorage.getItem("gbs-save")||"{}");
+let cash=saved.cash??5000,gold=saved.gold??100,fuel=saved.fuel??100;
+let busName=saved.bus??"City Bus",route=saved.route??"New York";
+let drivers=saved.drivers??0,claimed=saved.claimed??false;
+let speed=0,maxSpeed=120,steerValue=0,accelerating=false,braking=false;
+let playing=false,firstPerson=false,weather="Clear",lights=false;
+let distance=0,tripLength=100,tripPaid=false,lastComment=0;
+let bus,scene,camera,renderer,traffic=[],scenery=[],roadLines=[];
+let keys={};
+
+function save(){
+ localStorage.setItem("gbs-save",JSON.stringify({cash,gold,fuel,bus:busName,route,drivers,claimed}));
+}
+function hud(){
+ $("speed").textContent=Math.round(speed);
+ $("cash").textContent=cash;
+ $("gold").textContent=gold;
+ $("fuel").textContent=Math.round(fuel);
+ $("to").textContent=route;
+}
+function toast(t){
+ $("toast").textContent=t;
+ $("toast").style.display="block";
+ setTimeout(()=>$("toast").style.display="none",2200);
+}
+function say(t){
+ $("message").textContent=t;
+ if("speechSynthesis" in window){
+  speechSynthesis.cancel();
+  let u=new SpeechSynthesisUtterance(t);
+  u.rate=1; speechSynthesis.speak(u);
+ }
+}
+function passenger(t){
+ let names=["Alex","Sam","Jordan","Taylor","Morgan"];
+ say(names[Math.floor(Math.random()*names.length)]+": "+t);
+}
+function start(){
+ $("menu").style.display="none";
+ playing=true;
+ passenger("Welcome aboard! Please take your seats. We're ready to go.");
+}
+function steer(v){steerValue=v;setTimeout(()=>steerValue=0,350)}
+function cameraChange(){firstPerson=!firstPerson;toast(firstPerson?"Cockpit camera":"Exterior camera")}
+function cabin(n){
+ toast(n+" switched "+(Math.random()>.5?"ON":"OFF"));
+ if(n==="Air conditioning")passenger("Thank you for adjusting the air conditioning!");
+}
+function open(html){
+ $("box").innerHTML=html;
+ $("dialog").style.display="flex";
+}
+function close(){$("dialog").style.display="none"}
+
+function page(p){
+ let h="";
+ if(p==="Routes"){
+  h="<h2>🌍 International Routes</h2><p>Choose a destination:</p>";
+  ["New York","Chicago","Los Angeles","Miami","Toronto","London","Paris","Tokyo"].forEach(x=>{
+   h+=`<button onclick="chooseRoute('${x}')">${x}</button>`;
+  });
+ }
+ if(p==="Garage"){
+  h=`<h2>🚌 Bus Dealership</h2><p>Current bus: ${busName}</p><p>Cash: $${cash}</p>`;
+  [["City Bus",0,120],["Luxury Coach",2500,140],["Double Decker",5000,130],["Electric Coach",7500,150],["Grand Touring Bus",10000,160]].forEach(b=>{
+   h+=`<p><b>${b[0]}</b> · Top speed ${b[2]} km/h · $${b[1]} <button onclick="buy('${b[0]}',${b[1]},${b[2]})">SELECT / BUY</button></p>`;
+  });
+ }
+ if(p==="Company"){
+  h=`<h2>🏢 Global Transport</h2><p>Company funds: $${cash}</p><p>Drivers hired: ${drivers}</p><p>Bus fleet: 1</p>`;
+ }
+ if(p==="Drivers"){
+  h=`<h2>👨‍✈️ Drivers</h2><p>Hire a driver for $1,000.</p><button onclick="hire()">HIRE DRIVER</button><p>Drivers: ${drivers}</p>`;
+ }
+ if(p==="Rewards"){
+  h=`<h2>🎁 Daily Reward</h2><p>Claim your daily $500 reward.</p><button onclick="reward()">CLAIM REWARD</button>`;
+ }
+ if(p==="Profile"){
+  h=`<h2>👤 Driver Profile</h2><p>Bus Driver</p><p>Bus: ${busName}</p><p>Cash: $${cash}</p><p>Gold: ${gold}</p><p>Drivers: ${drivers}</p>`;
+ }
+ open(h);
+}
+function chooseRoute(r){
+ route=r;distance=0;tripPaid=false;save();hud();close();
+ toast("Destination selected: "+r);
+ passenger("Our destination is "+r+". Please enjoy your journey.");
+}
+function buy(n,p,s){
+ if(cash<p){toast("Not enough cash!");return}
+ cash-=p;busName=n;maxSpeed=s;save();hud();close();
+ toast(n+" selected!");
+}
+function hire(){
+ if(cash<1000){toast("Not enough cash!");return}
+ cash-=1000;drivers++;save();hud();close();toast("Driver hired!");
+}
+function reward(){
+ if(claimed){toast("Reward already claimed!");return}
+ cash+=500;claimed=true;save();hud();close();toast("$500 claimed!");
+}
+function settings(){
+ open(`<h2>⚙️ Settings</h2>
+ <p>Weather</p><select onchange="setWeather(this.value)">
+ <option>Clear</option><option>Rain</option><option>Fog</option><option>Snow</option></select>
+ <p>Headlights</p><button onclick="lights=!lights;toast('Headlights '+(lights?'ON':'OFF'))">Toggle headlights</button>
+ <p>Driving: WASD or arrow keys, or touch controls.</p>
+ <p>Camera: use the 📷 button.</p>`);
+}
+function setWeather(w){
+ weather=w;
+ scene.fog.density=w==="Fog"?.018:.003;
+ scene.background=new THREE.Color(w==="Fog"?0x9aabb4:w==="Snow"?0xcbd5dc:w==="Rain"?0x536b80:0x87b9df);
+ toast("Weather: "+w);
+}
+function admin(){
+ open(`<div style="text-align:center">
+ <div style="font-size:45px">👑</div><h2>ADMIN PANEL</h2>
+ <p class="gold">LOCAL DEMO OWNER CONTROLS</p>
+ <p>These controls affect this device's local game only.</p>
+ <button onclick="cash=999999999;save();hud();toast('Cash updated')">Unlimited Cash</button>
+ <button onclick="gold=999999;save();hud();toast('Gold updated')">Unlimited Gold</button>
+ <button onclick="fuel=100;save();hud();toast('Fuel restored')">Restore Fuel</button>
+ <button onclick="maxSpeed=300;toast('Speed increased')">Increase Speed</button>
+ <button onclick="maxSpeed=120;toast('Speed reset')">Reset Speed</button>
+ </div>`);
+}
+
+// 3D SCENE
+function init(){
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x87b9df);
+ scene.fog=new THREE.FogExp2(0x87b9df,.003);
+ camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,900);
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ $("world").appendChild(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xffffff,0x43503e,2));
+ let sun=new THREE.DirectionalLight(0xffffff,2);
+ sun.position.set(-30,60,25);scene.add(sun);
+
+ let ground=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.MeshStandardMaterial({color:0x477449}));
+ ground.rotation.x=-Math.PI/2;ground.position.y=-.2;scene.add(ground);
+
+ let road=new THREE.Mesh(new THREE.PlaneGeometry(16,1000),new THREE.MeshStandardMaterial({color:0x30343a}));
+ road.rotation.x=-Math.PI/2;road.position.y=0;scene.add(road);
+
+ for(let z=-490;z<500;z+=12){
+  let m=new THREE.Mesh(new THREE.BoxGeometry(.18,.025,5),new THREE.MeshBasicMaterial({color:0xf1e7c7}));
+  m.position.set(0,.03,z);scene.add(m);roadLines.push(m);
+ }
+ // Roadside trees and buildings
+ for(let i=0;i<100;i++){
+  let side=i%2?1:-1,z=-480+i*10;
+  let tree=new THREE.Group();
+  let trunk=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,2),new THREE.MeshStandardMaterial({color:0x67472c}));
+  trunk.position.y=1;tree.add(trunk);
+  let crown=new THREE.Mesh(new THREE.SphereGeometry(1.5,8,8),new THREE.MeshStandardMaterial({color:0x28713a}));
+  crown.position.y=3;tree.add(crown);
+  tree.position.set(side*(13+Math.random()*7),0,z);
+  scene.add(tree);scenery.push(tree);
+  if(i%3===0){
+   let height=7+Math.random()*20;
+   let b=new THREE.Mesh(new THREE.BoxGeometry(7,height,8),new THREE.MeshStandardMaterial({color:0x778997}));
+   b.position.set(side*(25+Math.random()*12),height/2,z);
+   scene.add(b);scenery.push(b);
+  }
+ }
+
+ // Bus
+ bus=new THREE.Group();
+ let body=new THREE.Mesh(new THREE.BoxGeometry(3.2,3.2,8.5),new THREE.MeshStandardMaterial({color:0xc9a443,metalness:.3,roughness:.35}));
+ body.position.y=2;bus.add(body);
+ let lower=new THREE.Mesh(new THREE.BoxGeometry(3.3,.65,8.6),new THREE.MeshStandardMaterial({color:0x17232d}));
+ lower.position.y=.55;bus.add(lower);
+ for(let z=-3;z<=3;z+=1.5){
+  let win=new THREE.Mesh(new THREE.BoxGeometry(3.22,1.1,.12),new THREE.MeshStandardMaterial({color:0x203d50,metalness:.4,roughness:.15}));
+  win.position.set(0,2.8,z);bus.add(win);
+ }
+ for(let x of [-1.65,1.65])for(let z of [-2.8,2.8]){
+  let wheel=new THREE.Mesh(new THREE.CylinderGeometry(.62,.62,.35,18),new THREE.MeshStandardMaterial({color:0x111111}));
+  wheel.rotation.z=Math.PI/2;wheel.position.set(x,.65,z);bus.add(wheel);
+ }
+ let windshield=new THREE.Mesh(new THREE.BoxGeometry(2.8,1.3,.1),new THREE.MeshStandardMaterial({color:0x1d384d}));
+ windshield.position.set(0,2.8,-4.3);bus.add(windshield);
+ bus.position.set(0,0,0);scene.add(bus);
+
+ // Traffic cars
+ for(let i=0;i<8;i++){
+  let car=new THREE.Group();
+  let c=new THREE.Mesh(new THREE.BoxGeometry(1.8,1.2,3.5),new THREE.MeshStandardMaterial({color:[0xc33c32,0x3265a2,0xe1e1df,0x252525][i%4]}));
+  c.position.y=.8;car.add(c);
+  let roof=new THREE.Mesh(new THREE.BoxGeometry(1.5,.7,1.7),new THREE.MeshStandardMaterial({color:0x243c4c}));
+  roof.position.y=1.55;car.add(roof);
+  car.position.set(i%2===0?-3.2:3.2,0,-35-i*48);
+  scene.add(car);traffic.push(car);
+ }
+ window.addEventListener("resize",()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);
+ });
+}
+
+function frame(){
+ requestAnimationFrame(frame);
+ if(!scene)return;
+ if(playing){
+  if(accelerating||keys.ArrowUp||keys.KeyW)speed=Math.min(maxSpeed,speed+.13);
+  else speed=Math.max(0,speed-.025);
+  if(braking||keys.ArrowDown||keys.KeyS)speed=Math.max(0,speed-.48);
+
+  if(keys.ArrowLeft||keys.KeyA)steerValue=-1;
+  if(keys.ArrowRight||keys.KeyD)steerValue=1;
+  bus.rotation.y-=steerValue*speed*.00011;
+  bus.position.x+=Math.sin(bus.rotation.y)*speed*.0015;
+  bus.position.x=Math.max(-5.7,Math.min(5.7,bus.position.x));
+
+  let move=speed*.012;
+  distance+=move/1000;
+  fuel=Math.max(0,fuel-move*.0007);
+  roadLines.forEach(o=>{o.position.z+=move;if(o.position.z>12)o.position.z-=1000});
+  scenery.forEach(o=>{o.position.z+=move;if(o.position.z>20)o.position.z-=1000});
+  traffic.forEach((car,i)=>{
+   car.position.z+=move*(.8+i*.025);
+   if(car.position.z>15)car.position.z=-400-Math.random()*100;
+  });
+
+  if(speed>95&&Date.now()-lastComment>12000){
+   lastComment=Date.now();passenger("You're going pretty fast! Please slow down.");
+  }
+  if(braking&&speed>35&&Date.now()-lastComment>5000){
+   lastComment=Date.now();passenger("That was a hard brake. Please drive smoothly.");
+  }
+  if(Math.abs(bus.position.x)>5&&Date.now()-lastComment>7000){
+   lastComment=Date.now();passenger("Please stay in your lane!");
+  }
+  if(fuel<=0)speed=0;
+
+  if(distance>=tripLength&&!tripPaid){
+   tripPaid=true;cash+=1000;distance=0;save();hud();
+   passenger("We've arrived! Thank you for a safe journey.");
+   toast("Route completed! +$1,000");
+  }
+ }
+ hud();
+ if(firstPerson){
+  camera.position.set(bus.position.x,bus.position.y+3,bus.position.z+1.5);
+  camera.rotation.set(0,bus.rotation.y,0);
+ }else{
+  let offset=new THREE.Vector3(0,6,13);
+  offset.applyAxisAngle(new THREE.Vector3(0,1,0),bus.rotation.y);
+  camera.position.copy(bus.position).add(offset);
+  camera.lookAt(bus.position.x,2,bus.position.z-4);
+ }
+ renderer.render(scene,camera);
+}
+
+init();frame();
+window.addEventListener("keydown",e=>{keys[e.code]=true;if(e.code==="Space")braking=true});
+window.addEventListener("keyup",e=>{keys[e.code]=false;if(e.code==="Space")braking=false});
+function hold(id,fn){
+ let el=$(id);
+ el.addEventListener("pointerdown",e=>{e.preventDefault();fn(true)});
+ ["pointerup","pointerleave","pointercancel"].forEach(ev=>el.addEventListener(ev,()=>fn(false)));
+}
+hold("gas",v=>accelerating=v);
+hold("stop",v=>braking=v);
+hud();
+</script>
+</body>
+</html>
